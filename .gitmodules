@@ -1,6 +1,7 @@
 [submodule "thirdparty/diff-gaussian-rasterization-modified"]
 	path = thirdparty/diff-gaussian-rasterization-modified
-	url = git@github.com:RPFey/diff-gaussian-rasterization-w-depth.git
+	url = https://github.com/dcharatan/diff-gaussian-rasterization-modified.git
+	# url = git@github.com:RPFey/diff-gaussian-rasterization-w-depth.git
 [submodule "thirdparty/diff-gaussian-rasterization-w-pose"]
 	path = thirdparty/diff-gaussian-rasterization-w-pose
 	url = https://github.com/rmurai0610/diff-gaussian-rasterization-w-pose.git
