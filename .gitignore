@@ -10,6 +10,8 @@ experiments/
 *.txt
 output/
 resources/
+data/
+
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
