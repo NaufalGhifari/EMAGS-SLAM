@@ -10,7 +10,7 @@ import numba.cuda as ncuda
 import numba
 from typing import Optional
 
-from ..gaussian_splatting.gaussian_renderer import render, render_var, render_fused
+from ..gaussian_splatting.gaussian_renderer import render, render_var, render_fused, HAS_RENDER_VAR
 from ..gaussian_splatting.gaussian_renderer import render_fisher
 from ..gaussian_splatting.scene.gaussian_model import GaussianModel
 from ..gaussian_splatting.utils.graphics_utils import getProjectionMatrix2, getWorld2View2
@@ -282,18 +282,29 @@ class FrontEnd(mp.Process):
         self.median_depth = get_median_depth(depth, opacity)
 
         # calculate pose uncertainty
-        render_pkg = render_var(
-                viewpoint, self.gaussians, self.pipeline_params, self.background, gradient_power=2
+        if HAS_RENDER_VAR:
+            render_pkg = render_var(
+                    viewpoint, self.gaussians, self.pipeline_params, self.background, gradient_power=2
+                )
+            image, depth, opacity = (
+                render_pkg["render"],
+                render_pkg["depth"],
+                render_pkg["opacity"],
             )
-        image, depth, opacity = (
-            render_pkg["render"],
-            render_pkg["depth"],
-            render_pkg["opacity"],
-        )
-        pose_optimizer.zero_grad()
-        render_output = torch.cat([image, depth], dim=0)
-        render_output.backward(torch.ones_like(render_output) * 1e-3)
-        viewpoint.pose_H.data.copy_(viewpoint.pose_H.grad)
+            pose_optimizer.zero_grad()
+            render_output = torch.cat([image, depth], dim=0)
+            render_output.backward(torch.ones_like(render_output) * 1e-3)
+            viewpoint.pose_H.data.copy_(viewpoint.pose_H.grad)
+        else:
+            render_pkg = render_fisher(
+                    viewpoint, self.gaussians, self.pipeline_params, self.background, gradient_power=2, fisher_scaler=1e-3
+                )
+            image, depth, opacity = (
+                render_pkg["render"],
+                render_pkg["depth"],
+                render_pkg["opacity"],
+            )
+            viewpoint.pose_H.data.copy_(render_pkg["fisher"]["JTJ_tau"].detach())
         Log("Tracking Iter: {}".format(tracking_itr))
 
         # calculate tracking loss

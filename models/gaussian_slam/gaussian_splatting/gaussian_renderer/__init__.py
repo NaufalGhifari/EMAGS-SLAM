@@ -17,8 +17,14 @@ from diff_gaussian_rasterization import (
     GaussianRasterizer,
 )
 
-from var_diff_gaussian_rasterization import GaussianRasterizationSettings as GaussianRasterizationSettingsVar
-from var_diff_gaussian_rasterization import GaussianRasterizer as GaussianRasterizerVar
+try:
+    from var_diff_gaussian_rasterization import GaussianRasterizationSettings as GaussianRasterizationSettingsVar
+    from var_diff_gaussian_rasterization import GaussianRasterizer as GaussianRasterizerVar
+    HAS_RENDER_VAR = True
+except ImportError:
+    GaussianRasterizationSettingsVar = None
+    GaussianRasterizerVar = None
+    HAS_RENDER_VAR = False
 # from var_diff_gaussian_rasterization import rasterize_gaussians_fused
 
 from diff_eig import GaussianRasterizationSettings as FisherGaussianRasterizationSettings

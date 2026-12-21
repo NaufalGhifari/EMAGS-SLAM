@@ -10,7 +10,10 @@ from models.semantic_grid import SemanticGrid
 
 from planning.ddppo_policy import DdppoPolicy
 from planning.rrt_star import RRTStar
-from frontier_exploration.frontier_search import FrontierSearch
+try:
+    from frontier_exploration.frontier_search import FrontierSearch
+except ImportError:
+    FrontierSearch = None
 
 import datasets.util.viz_utils as viz_utils
 import datasets.util.map_utils as map_utils
