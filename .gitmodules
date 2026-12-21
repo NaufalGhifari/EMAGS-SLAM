@@ -8,3 +8,6 @@
 [submodule "thirdparty/simple-knn"]
 	path = thirdparty/simple-knn
 	url = https://gitlab.inria.fr/bkerbl/simple-knn.git
+[submodule "thirdparty/diff-eig"]
+	path = thirdparty/diff-eig
+	url = https://github.com/JiangWenPL/diff-eig.git
