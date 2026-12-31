@@ -5,6 +5,9 @@ run_name: smoke-replica-offline
 policy:
   name: astar_greedy
   planning_queue_size: 30
+  # Replica apartment_0 spawn floor Y = -1.375, cam Y = -0.125
+  height_lower: -1.20
+  height_upper: -0.05
 
 H_reg_lambda: 0.000001
 num_frames: 100

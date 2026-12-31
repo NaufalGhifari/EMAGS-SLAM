@@ -612,9 +612,19 @@ class AstarPlanner:
                 candidate_xy[:, 0] = (candidate_xy[:, 0] - self.map_center[0]) / self.cell_size + self.grid_dim[0] // 2
                 candidate_xy[:, 1] = (candidate_xy[:, 1] - self.map_center[1]) / self.cell_size + self.grid_dim[1] // 2
                 candidate_xy = candidate_xy.long()
+                in_bounds = (
+                    (candidate_xy[:, 0] >= 0) & (candidate_xy[:, 0] < self.grid_dim[0]) &
+                    (candidate_xy[:, 1] >= 0) & (candidate_xy[:, 1] < self.grid_dim[1])
+                )
+                candidate_pose = candidate_pose[in_bounds]
+                candidate_xy = candidate_xy[in_bounds]
+                if len(candidate_pose) == 0:
+                    logging.warning(f"All candidate poses out of grid bounds, current expansion: {expansion}")
+                    continue
                 free_pose = eroded_free_space[candidate_xy[:, 1], candidate_xy[:, 0]]
                 if free_pose.sum() <= 0:
                     logging.warning(f"No free space in the candidate poses, current expansion: {expansion}")
+                    candidate_pose = []
                     continue
                 candidate_pose = candidate_pose[free_pose]
 
@@ -639,6 +649,12 @@ class AstarPlanner:
         candidate_xy[:, 0] = (candidate_xy[:, 0] - self.map_center[0]) / self.cell_size + self.grid_dim[0] // 2
         candidate_xy[:, 1] = (candidate_xy[:, 1] - self.map_center[1]) / self.cell_size + self.grid_dim[1] // 2
         candidate_xy = candidate_xy.long()
+        in_bounds = (
+            (candidate_xy[:, 0] >= 0) & (candidate_xy[:, 0] < self.grid_dim[0]) &
+            (candidate_xy[:, 1] >= 0) & (candidate_xy[:, 1] < self.grid_dim[1])
+        )
+        candidate_pose = candidate_pose[in_bounds]
+        candidate_xy = candidate_xy[in_bounds]
         free_pose = eroded_free_space[candidate_xy[:, 1], candidate_xy[:, 0]]
         candidate_pose = candidate_pose[free_pose]
 
