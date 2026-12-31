@@ -180,6 +180,7 @@ cython_debug/
 notebooks/
 wandb/
 *.ipynb
+!emags_slam_colab.ipynb
 
 *.swp
 
