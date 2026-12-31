@@ -566,6 +566,10 @@ class NavTester(object):
             pass
 
         slam.color_refinement()
+        if slam.frontend.gaussians is not None and slam.frontend.gaussians.get_xyz.shape[0] > 0:
+            final_ply_path = os.path.join(self.policy_eval_dir, "point_cloud", "final", "point_cloud.ply")
+            slam.frontend.gaussians.save_ply(final_ply_path)
+            logger.info(f"Saved final 3DGS map to {final_ply_path}")
         self.eval_navigation(slam, t)
 
         if self.slam_config.use_wandb:

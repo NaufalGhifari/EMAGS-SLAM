@@ -1,0 +1,29 @@
+# Layered reproducible image for EMAGS-SLAM built on Jiang et al.'s base image.
+#
+# Build (default multi-arch: Turing/Ampere/Ada — T4, A100, RTX 30xx, RTX 40xx):
+#   docker build -f Dockerfile.emags -t emags-slam:latest .
+#
+# Fast single-GPU build (e.g. RTX 3060 sm_86):
+#   docker build -f Dockerfile.emags --build-arg CUDA_ARCH="8.6" -t emags-slam:latest .
+
+FROM wen3d/agslam:latest
+
+ARG CUDA_ARCH="7.5;8.0;8.6;8.9"
+ENV TORCH_CUDA_ARCH_LIST=${CUDA_ARCH}
+
+# Copy only the 3 public CUDA extension submodules and compile them cleanly
+COPY thirdparty/simple-knn /tmp/emags-build/simple-knn
+COPY thirdparty/diff-gaussian-rasterization-w-pose /tmp/emags-build/diff-gaussian-rasterization-w-pose
+COPY thirdparty/diff-eig /tmp/emags-build/diff-eig
+
+RUN /bin/bash -c "set -euo pipefail; \
+    pip install /tmp/emags-build/simple-knn -v --no-build-isolation --force-reinstall --no-deps && \
+    pip install /tmp/emags-build/diff-gaussian-rasterization-w-pose -v --no-build-isolation --force-reinstall --no-deps && \
+    pip install /tmp/emags-build/diff-eig -v --no-build-isolation --force-reinstall --no-deps && \
+    rm -rf /tmp/emags-build"
+
+# Headless evo plotting + safe git directory for bind-mounted workspace
+RUN evo_config set plot_backend Agg && \
+    git config --global --add safe.directory /workspace/EMAGS-SLAM
+
+WORKDIR /workspace/EMAGS-SLAM
