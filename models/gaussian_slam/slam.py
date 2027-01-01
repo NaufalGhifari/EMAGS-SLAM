@@ -18,7 +18,16 @@ import logging
 try:
     from torch_scatter import scatter
 except Exception as e:
-    logging.info(f"import torch_scatter failed: {e}")
+    logging.info(f"import torch_scatter failed ({e}); using PyTorch scatter_add_ fallback")
+
+    def scatter(src, index, dim=-1, out=None, dim_size=None, reduce="sum"):
+        if reduce != "sum":
+            raise NotImplementedError(f"PyTorch scatter fallback only supports reduce='sum', got {reduce!r}")
+        if out is None:
+            size = list(src.shape)
+            size[dim] = int(index.max().item()) + 1 if dim_size is None else dim_size
+            out = torch.zeros(size, dtype=src.dtype, device=src.device)
+        return out.scatter_add_(dim, index, src)
 
 from einops import rearrange, reduce, repeat
 import matplotlib.pyplot as plt

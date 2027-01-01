@@ -141,9 +141,12 @@ class HabitatDataScene(Dataset):
             with gzip.open(ep_file_path, "rt") as fp:
                 self.data = json.load(fp)
         elif options.dataset_type == "replica":
-            with open(ep_file_path, "r") as fp:
-                self.data = json.load(fp)
-                self.data["episodes"] = []
+            if os.path.exists(ep_file_path):
+                with open(ep_file_path, "r") as fp:
+                    self.data = json.load(fp)
+            else:
+                self.data = {}
+            self.data["episodes"] = []
         else:
             self.data = {"episodes": []}
 

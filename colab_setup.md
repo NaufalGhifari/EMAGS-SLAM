@@ -90,7 +90,7 @@ pip install -e /content/habitat-lab/habitat-baselines
 # builds pulled in by habitat-sim / habitat-baselines v0.2.4)
 pip install \
   "numpy<2" "scipy>=1.11,<1.14" opencv-python "matplotlib>=3.8,<3.10" imageio tqdm pyyaml pillow \
-  yacs omegaconf einops munch easydict rich tensorboardX "tensorboard>=2.15,<2.20" "protobuf>=3.20,<5" wandb \
+  yacs omegaconf einops munch easydict rich tensorboardX "tensorboard>=2.15,<2.20" "protobuf==3.20.1" "wandb==0.18.7" \
   torchmetrics scikit-learn open3d plyfile trimesh numba \
   numpy-quaternion evo openai ipython
 
@@ -219,20 +219,23 @@ export MPLBACKEND=Agg
 python scripts/verify_glue.py --scene ./data/scene_datasets/Replica/apartment_0/habitat/mesh_semantic.ply
 ```
 
-Then run the 100-frame offline vanilla smoke test (`frontier_select_method: "combined"`, no `OPENAI_API_KEY` needed):
+Then run the 100-frame offline vanilla smoke test (`frontier_select_method: "combined"`, no `OPENAI_API_KEY` needed). Using `!bash` + `python -u` (instead of `%%bash`) streams logs and `tqdm` progress bars **live** in Colab:
 
-```bash
-%%bash
+```python
+import pathlib
+
+script = r'''set -e
 source /opt/conda/etc/profile.d/conda.sh
 conda activate habitat
 unset PYTHONPATH
 cd /content/EMAGS-SLAM
 
+export PYTHONUNBUFFERED=1
 export MPLBACKEND=Agg
 export MAGNUM_LOG=quiet
 export HABITAT_SIM_LOG=quiet
 
-python main.py \
+python -u main.py \
   --slam_config configs/smoke_replica_offline.yml \
   --dataset_type replica \
   --scenes_dir Replica/ \
@@ -240,6 +243,9 @@ python main.py \
   --log_dir logs/ \
   --scenes_list apartment_0 \
   --debug
+'''
+pathlib.Path("/tmp/run_emags.sh").write_text(script)
+!bash /tmp/run_emags.sh
 ```
 
 *(To run the GPT-4o VLM baseline instead, set `export OPENAI_API_KEY="sk-..."` before `python main.py` and use a config with `frontier_select_method: "vlm"`.)*
@@ -278,7 +284,7 @@ for p in [f"{run_dir}/top_down_eval_viz.png", f"{run_dir}/tracking/0095.png", f"
 |---|---|
 | `nvcc` / PyTorch CUDA or GCC version mismatch during `bash setup.sh` | Ensure `cuda-nvcc=12.1.105` is installed in the `habitat` conda env, `g++-12` is installed via `apt-get`, and `CC`/`CXX`/`CUDAHOSTCXX` point to `gcc-12`/`g++-12` before running `bash setup.sh`. |
 | `AttributeError: module 'matplotlib' has no attribute '__version_info__'` | Conda's `habitat-sim=0.2.4` installs `matplotlib 3.3.2`, which breaks both Colab's `MPLBACKEND=matplotlib_inline` and `matplotlib.colormaps` in `planning/astar.py`. Run `pip install -q "numpy<2" "matplotlib>=3.8,<3.10" "scipy>=1.11,<1.14"` and `export MPLBACKEND=Agg`. |
-| `TypeError: Descriptors cannot be created directly` (`tensorboard` / `protobuf`) | `habitat-baselines` v0.2.4 pulls an old `tensorboard` whose `_pb2.py` files fail on modern `protobuf`. Run `pip install -q --upgrade "tensorboard>=2.15,<2.20" "protobuf>=3.20,<5"`. |
+| `TypeError: Descriptors cannot be created directly` or `wandb` `protobuf` conflict | `habitat-baselines 0.2.4` requires `protobuf==3.20.1`, while `wandb>=0.20` dropped `protobuf 3.x` support. Pin both together: `pip install -q "protobuf==3.20.1" "wandb==0.18.7"`. |
 | `unable to find CUDA device 0 among 1 EGL devices` (`WindowlessContext`) | Colab mounts `/usr/lib64-nvidia/libEGL_nvidia.so.0` without registering its GLVND ICD JSON. Create `/usr/share/glvnd/egl_vendor.d/10_nvidia.json` pointing to `libEGL_nvidia.so.0` (handled automatically in Step 5 / Cell 6). |
 | `Evaluate path actions: 0` on a new scene | Check the scene's floor/camera Y height (`agent_state.position[1]` and `sensor_states['rgb'].position[1]`) and adjust `policy.height_lower` / `policy.height_upper` in your YAML config (remember to delete the old run folder's cached `config.yaml` before re-running). |
 | Colab disconnects mid-run | Keep `experiments/` symlinked to Google Drive and set `checkpoint_interval: 200` in your YAML so runs auto-resume from the latest checkpoint. |
