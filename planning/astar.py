@@ -626,7 +626,7 @@ class AstarPlanner:
                     logging.warning(f"No free space in the candidate poses, current expansion: {expansion}")
                     candidate_pose = []
                     continue
-                candidate_pose = candidate_pose[free_pose]
+                candidate_pose = candidate_pose[free_pose.bool()]
 
         # randomly sample poses in the near by area. 
         # import pdb; pdb.set_trace()
@@ -656,7 +656,7 @@ class AstarPlanner:
         candidate_pose = candidate_pose[in_bounds]
         candidate_xy = candidate_xy[in_bounds]
         free_pose = eroded_free_space[candidate_xy[:, 1], candidate_xy[:, 0]]
-        candidate_pose = candidate_pose[free_pose]
+        candidate_pose = candidate_pose[free_pose.bool()]
 
         scores, poses = pose_evaluation_fn(candidate_pose, random_gaussian_params)
 

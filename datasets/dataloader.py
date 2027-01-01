@@ -98,7 +98,7 @@ class HabitatDataScene(Dataset):
         elif options.dataset_type == "replica":
             cfg.habitat.simulator.scene = os.path.join(options.root_path, "data/scene_datasets/",  options.scenes_dir,  scene_id, 'habitat/mesh_semantic.ply')
         
-        print("Scene:", cfg.habitat.simulator.scene)
+        logging.info(f"Loading scene: {cfg.habitat.simulator.scene}")
         cfg.habitat.simulator.turn_angle = int(options.turn_angle)
         cfg.habitat.simulator.forward_step_size = options.forward_step_size
         cfg.habitat.environment.max_episode_steps = options.max_steps
@@ -158,8 +158,7 @@ class HabitatDataScene(Dataset):
             if sc_id == self.scene_id:
                 self.scene_data['episodes'].append(self.data['episodes'][i])
         self.number_of_episodes = len(self.scene_data["episodes"])
-        print(set(i['scene_id'].split('/')[-1].split('.')[0] for i in self.data['episodes']))
-        logging.info(f"Number of episodes in scene {self.scene_id}: {self.number_of_episodes}")
+        logging.info(f"Episodes in scene {self.scene_id}: {self.number_of_episodes}")
 
         ## Uncomment following lines to show episode statistics
         '''
@@ -210,12 +209,12 @@ class HabitatDataScene(Dataset):
             else:
                 self.existing_episode_list=[]
         except Exception as e:
-            print("Error loading scene point cloud and labels:", e)
+            logging.debug(f"Preprocessed scene point cloud not found (optional): {e}")
 
         self.occupancy_height_thresh = options.occupancy_height_thresh
 
         # Build 3D transformation matrices
-        self.xs, self.ys = torch.tensor(np.meshgrid(np.arange(self.img_size[0]), np.arange(self.img_size[1])), device='cuda')
+        self.xs, self.ys = torch.tensor(np.asarray(np.meshgrid(np.arange(self.img_size[0]), np.arange(self.img_size[1]))), device='cuda')
         self.xs = self.xs.reshape(1,self.img_size[0],self.img_size[1])
         self.ys = self.ys.reshape(1,self.img_size[0],self.img_size[1])
         K = np.array([
@@ -227,7 +226,7 @@ class HabitatDataScene(Dataset):
         self.K = torch.tensor(K, device='cuda').float()
         self.inv_K = torch.tensor(np.linalg.inv(K), device='cuda').float()
         # create the points2D containing all image coordinates
-        x, y = torch.tensor(np.meshgrid(np.linspace(0, self.img_size[0]-1, self.img_size[0]), np.linspace(0, self.img_size[1]-1, self.img_size[1])), device='cuda')
+        x, y = torch.tensor(np.asarray(np.meshgrid(np.linspace(0, self.img_size[0]-1, self.img_size[0]), np.linspace(0, self.img_size[1]-1, self.img_size[1]))), device='cuda')
         xy_img = torch.vstack((x.reshape(1,self.img_size[0],self.img_size[1]), y.reshape(1,self.img_size[0],self.img_size[1])))
         points2D_step = xy_img.reshape(2, -1)
         self.points2D_step = torch.transpose(points2D_step, 0, 1) # Npoints x 2

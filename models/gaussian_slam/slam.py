@@ -400,7 +400,7 @@ class GaussianSLAM:
         max_points_score = torch.zeros((H_train_inv.shape[0], ), dtype=torch.float32).cuda()
 
         cam_height = poses[0][1, 3]
-        for cam_id, c2w in enumerate(tqdm(poses, desc="Examing Hessains")):
+        for cam_id, c2w in enumerate(tqdm(poses, desc="Examining Hessians")):
             target_pos = c2w[:3, 3].cpu().numpy()
             target_pos[1] = cam_height
             

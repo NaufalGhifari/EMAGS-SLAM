@@ -52,7 +52,7 @@ from IPython import embed
 # FORMAT = "%(pathname)s:%(lineno)d %(message)s"
 FORMAT = "%(message)s"
 logging.basicConfig(
-    level="INFO", format=FORMAT, datefmt="[%X]", handlers=[RichHandler()]
+    level="INFO", format=FORMAT, datefmt="[%X]", handlers=[RichHandler()], force=True
 )
 
 logger = logging.getLogger("rich")
@@ -119,16 +119,9 @@ class NavTester(object):
             # copy config file
             shutil.copy(self.options.slam_config, write_config_file)
         
-        if self.options.max_steps != self.slam_config["num_frames"]:
-            logger.warn(f"max_steps {self.options.max_steps} != self.slam_config['num_frames'] {self.slam_config['num_frames']}, override self.options")
-            self.options.max_steps = self.slam_config["num_frames"]
-        
+        self.options.max_steps = self.slam_config["num_frames"]
         self.options.img_size = self.slam_config.img_height
         assert self.slam_config.img_height == self.slam_config.img_width, "Only square images are supported for now"
-
-        print("options:")
-        for k in self.options.__dict__.keys():
-            print(k, self.options.__dict__[k])
 
         # build summary dir
         summary_dir = os.path.join(self.options.log_dir, scene_id)
@@ -196,6 +189,25 @@ class NavTester(object):
         self.options.forward_step_size = self.slam_config["forward_step_size"]
         self.options.turn_angle = self.slam_config["turn_angle"]
         self.options.occupancy_height_thresh = self.slam_config["policy"]["occupancy_height_thresh"]
+
+        out_dir = os.path.join(self.slam_config["workdir"], self.slam_config["run_name"])
+        summary_lines = [
+            "",
+            "=" * 68,
+            "  EMAGS-SLAM Run Configuration",
+            "=" * 68,
+            f"  Scene         : {self.scene_id} ({self.options.dataset_type})",
+            f"  Config        : {self.options.slam_config}",
+            f"  Output Dir    : {out_dir}",
+            f"  Budget / Res  : {self.slam_config['num_frames']} frames | {self.slam_config.img_width}x{self.slam_config.img_height}",
+            f"  Motion        : step={self.slam_config['forward_step_size']}m, turn={self.slam_config['turn_angle']}deg | noisy(pose={self.options.noisy_pose}, act={self.options.noisy_actions})",
+            f"  Policy        : {self.slam_config.policy.name} | frontier={self.slam_config.explore.frontier_select_method} (use_frontier={self.slam_config.explore.use_frontier})",
+            f"  EIG Weights   : path_pose={self.slam_config.path_pose_weight}, path_pt={self.slam_config.path_point_weight}, path_end={self.slam_config.path_end_weight}, H_reg={self.slam_config.H_reg_lambda}",
+            f"  Height Bounds : [{self.slam_config.policy.height_lower}, {self.slam_config.policy.height_upper}] m | occ_cell={self.slam_config.explore.cell_size}m",
+            f"  SLAM / Save   : gt_pose={self.slam_config.SLAM.Training.use_gt_pose}, eval_every={self.slam_config.eval_every}, ckpt_every={self.slam_config.checkpoint_interval} | debug={self.options.debug}, wandb={self.slam_config.use_wandb}",
+            "=" * 68,
+        ]
+        print("\n".join(summary_lines), flush=True)
 
         self.test_ds = HabitatDataScene(self.options, config_file=config_file, slam_config=self.slam_config, scene_id=self.scene_id)
         self.step_count = 0

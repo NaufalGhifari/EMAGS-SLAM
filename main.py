@@ -9,8 +9,8 @@ mp.set_sharing_strategy('file_system')
 import sys
 import os
 project_root = os.path.abspath(os.path.dirname(__file__))
-print(f"Adding project root {project_root} to sys.path")
-sys.path.insert(0, project_root)
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
 
 from train_options import TrainOptions
 from trainer import Trainer
