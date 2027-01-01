@@ -6,6 +6,23 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Prefer conda env's nvcc/CUDA toolkit if installed (avoids host CUDA mismatch on Colab)
+if [ -z "${CUDA_HOME:-}" ] && [ -n "${CONDA_PREFIX:-}" ] && [ -x "${CONDA_PREFIX}/bin/nvcc" ]; then
+  export CUDA_HOME="${CONDA_PREFIX}"
+  export PATH="${CUDA_HOME}/bin:${PATH}"
+fi
+
+# CUDA 12.1 nvcc requires GCC <= 12; auto-select g++-12 if host g++ is >= 13 (e.g. Ubuntu 24.04 / Colab)
+if [ -z "${CUDAHOSTCXX:-}" ]; then
+  GXX_MAJOR="$(g++ -dumpversion 2>/dev/null | cut -d. -f1 || echo 0)"
+  if [ "${GXX_MAJOR}" -gt 12 ] && command -v g++-12 >/dev/null 2>&1; then
+    export CC="$(command -v gcc-12)"
+    export CXX="$(command -v g++-12)"
+    export CUDAHOSTCXX="${CXX}"
+    echo "[setup.sh] Using host compiler ${CUDAHOSTCXX} (required for CUDA 12.1)"
+  fi
+fi
+
 if [ -z "${TORCH_CUDA_ARCH_LIST:-}" ]; then
   TORCH_CUDA_ARCH_LIST="$(python -c '
 import torch

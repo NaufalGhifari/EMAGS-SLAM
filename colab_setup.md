@@ -2,7 +2,7 @@
 
 > **One-click template:** Open [`emags_slam_colab.ipynb`](./emags_slam_colab.ipynb) directly in Google Colab (`https://colab.research.google.com/github/NaufalGhifari/EMAGS-SLAM/blob/master/emags_slam_colab.ipynb`) instead of copy-pasting cells manually. The steps below document what each cell does.
 
-Google Colab cannot run Docker containers, so this guide sets up an isolated **Python 3.10 Conda environment** directly on a Colab GPU runtime (**T4 16 GB**, **L4 24 GB**, or **A100 40/80 GB**), compiles the 3 public CUDA extensions via [`setup.sh`](./setup.sh), and persists datasets/results on Google Drive.
+Google Colab cannot run Docker containers, so this guide sets up an isolated **Python 3.9 Conda environment** directly on a Colab GPU runtime (**T4 16 GB**, **L4 24 GB**, or **A100 40/80 GB**), compiles the 3 public CUDA extensions via [`setup.sh`](./setup.sh), and persists datasets/results on Google Drive.
 
 > **Runtime requirement:** In Colab, go to **Runtime → Change runtime type → Hardware accelerator → GPU** (T4 works for smoke tests; L4 or A100 recommended for full 2,000-frame HM3D/Gibson runs).
 
@@ -29,9 +29,9 @@ mkdir -p /content/drive/MyDrive/EMAGS-SLAM/experiments
 
 ---
 
-## Step 2 — Install Miniconda (Python 3.10)
+## Step 2 — Install Miniconda (Python 3.9)
 
-Colab's default system Python is 3.11+, whereas `habitat-sim 0.2.4` and `habitat-lab 0.2.4` require **Python 3.10**. Installing Miniconda into `/opt/conda` takes ~45 seconds and avoids compiling Habitat-Sim from C++ source.
+Colab's default system Python is 3.11+, whereas pre-built `habitat-sim=0.2.4` conda binaries require **Python 3.9** (matching [`README.md:78`](./README.md#L78)). Installing Miniconda into `/opt/conda` takes ~45 seconds and avoids compiling Habitat-Sim from C++ source.
 
 ```bash
 %%bash
@@ -50,13 +50,21 @@ Create the `habitat` environment with PyTorch + CUDA 12.1 and headless Habitat-S
 %%bash
 set -e
 source /opt/conda/etc/profile.d/conda.sh
+unset PYTHONPATH
 
-conda create -y -n habitat python=3.10 cmake=3.26
+# Accept Anaconda channel Terms of Service non-interactively (required by recent Miniconda)
+conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main 2>/dev/null || true
+conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r 2>/dev/null || true
+
+conda create -y -n habitat python=3.9 cmake=3.26
 conda activate habitat
 
-# PyTorch (CUDA 12.1) + headless Habitat-Sim 0.2.4
-conda install -y pytorch=2.5.1 torchvision torchaudio pytorch-cuda=12.1 -c pytorch -c nvidia
-conda install -y habitat-sim=0.2.4 headless -c aihabitat -c conda-forge
+# Headless Habitat-Sim 0.2.4 + ninja + hermetic CUDA 12.1 toolkit (matches torch cu121
+# regardless of Colab host CUDA version) + PyTorch cu121 wheel via pip
+conda install -y habitat-sim=0.2.4 headless "numpy<2" ninja \
+  cuda-nvcc=12.1.105 cuda-cudart-dev=12.1.105 cuda-cccl=12.1.109 \
+  -c nvidia/label/cuda-12.1.1 -c aihabitat -c conda-forge
+pip install torch==2.5.1 torchvision==0.20.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cu121
 ```
 
 *(Note: If Colab's `nvcc` version differs from 12.1, check `nvcc --version` and match `pytorch-cuda` accordingly—e.g. `pytorch-cuda=12.4`—so PyTorch and `nvcc` match when compiling CUDA extensions in Step 5.)*
@@ -70,6 +78,7 @@ conda install -y habitat-sim=0.2.4 headless -c aihabitat -c conda-forge
 set -e
 source /opt/conda/etc/profile.d/conda.sh
 conda activate habitat
+unset PYTHONPATH
 
 # Install Habitat-Lab v0.2.4
 git clone --depth 1 --branch v0.2.4 https://github.com/facebookresearch/habitat-lab.git /content/habitat-lab
@@ -77,9 +86,11 @@ pip install -e /content/habitat-lab/habitat-lab
 pip install -e /content/habitat-lab/habitat-baselines
 
 # Core Python dependencies for MonoGS + planning + evaluation
+# (matplotlib>=3.8, scipy>=1.11, tensorboard>=2.15, protobuf<5 override older
+# builds pulled in by habitat-sim / habitat-baselines v0.2.4)
 pip install \
-  "numpy<2" scipy opencv-python matplotlib imageio tqdm pyyaml pillow \
-  yacs omegaconf einops munch easydict rich tensorboardX wandb \
+  "numpy<2" "scipy>=1.11,<1.14" opencv-python "matplotlib>=3.8,<3.10" imageio tqdm pyyaml pillow \
+  yacs omegaconf einops munch easydict rich tensorboardX "tensorboard>=2.15,<2.20" "protobuf>=3.20,<5" wandb \
   torchmetrics scikit-learn open3d plyfile trimesh numba \
   numpy-quaternion evo openai ipython
 
@@ -115,8 +126,14 @@ git submodule status --recursive
 set -e
 source /opt/conda/etc/profile.d/conda.sh
 conda activate habitat
+unset PYTHONPATH
 cd /content/EMAGS-SLAM
 
+# CUDA 12.1 nvcc requires GCC <= 12 (Colab Ubuntu 24.04 defaults to GCC 13)
+apt-get update -qq && apt-get install -y -qq g++-12 >/dev/null
+export CC=/usr/bin/gcc-12 CXX=/usr/bin/g++-12 CUDAHOSTCXX=/usr/bin/g++-12
+export CUDA_HOME="$CONDA_PREFIX"
+export PATH="$CUDA_HOME/bin:$PATH"
 bash setup.sh
 ```
 
@@ -126,8 +143,16 @@ Verify all imports and CUDA kernels before loading any scene:
 %%bash
 source /opt/conda/etc/profile.d/conda.sh
 conda activate habitat
+unset PYTHONPATH
 cd /content/EMAGS-SLAM
 
+# Register NVIDIA EGL ICD so headless Habitat-Sim renders on the Colab GPU
+if [ -f "/usr/lib64-nvidia/libEGL_nvidia.so.0" ] && [ ! -f "/usr/share/glvnd/egl_vendor.d/10_nvidia.json" ]; then
+  mkdir -p /usr/share/glvnd/egl_vendor.d
+  printf '{"file_format_version":"1.0.0","ICD":{"library_path":"libEGL_nvidia.so.0"}}\n' > /usr/share/glvnd/egl_vendor.d/10_nvidia.json
+fi
+
+export MPLBACKEND=Agg
 python scripts/verify_glue.py
 python -c "import torch; from simple_knn._C import distCUDA2; print('distCUDA2 OK:', distCUDA2(torch.randn(1000, 3, device='cuda')).shape)"
 ```
@@ -163,8 +188,10 @@ If you don't have Replica/Gibson/HM3D uploaded yet:
 %%bash
 source /opt/conda/etc/profile.d/conda.sh
 conda activate habitat
+unset PYTHONPATH
 cd /content/EMAGS-SLAM
 
+export MPLBACKEND=Agg
 python -m habitat_sim.utils.datasets_download --uids habitat_test_scenes --data-path ./data
 python scripts/verify_glue.py --scene ./data/scene_datasets/habitat-test-scenes/skokloster-castle.glb
 ```
@@ -179,8 +206,16 @@ First verify Habitat-Sim kinematics & state round-trip on your scene:
 %%bash
 source /opt/conda/etc/profile.d/conda.sh
 conda activate habitat
+unset PYTHONPATH
 cd /content/EMAGS-SLAM
 
+# Register NVIDIA EGL ICD so headless Habitat-Sim renders on the Colab GPU
+if [ -f "/usr/lib64-nvidia/libEGL_nvidia.so.0" ] && [ ! -f "/usr/share/glvnd/egl_vendor.d/10_nvidia.json" ]; then
+  mkdir -p /usr/share/glvnd/egl_vendor.d
+  printf '{"file_format_version":"1.0.0","ICD":{"library_path":"libEGL_nvidia.so.0"}}\n' > /usr/share/glvnd/egl_vendor.d/10_nvidia.json
+fi
+
+export MPLBACKEND=Agg
 python scripts/verify_glue.py --scene ./data/scene_datasets/Replica/apartment_0/habitat/mesh_semantic.ply
 ```
 
@@ -190,6 +225,7 @@ Then run the 100-frame offline vanilla smoke test (`frontier_select_method: "com
 %%bash
 source /opt/conda/etc/profile.d/conda.sh
 conda activate habitat
+unset PYTHONPATH
 cd /content/EMAGS-SLAM
 
 export MPLBACKEND=Agg
@@ -240,7 +276,9 @@ for p in [f"{run_dir}/top_down_eval_viz.png", f"{run_dir}/tracking/0095.png", f"
 
 | Symptom | Fix |
 |---|---|
-| `nvcc` / PyTorch CUDA version mismatch during `bash setup.sh` | Check `nvcc --version` on Colab; install the matching `pytorch-cuda` version in Step 2, or install `cuda-nvcc=12.1` inside the conda env (`conda install -y -c nvidia cuda-toolkit=12.1`). |
-| `EGL` / `WindowlessContext` error in Habitat-Sim | Confirm `habitat-sim=0.2.4 headless` (not GUI) was installed, and try `export EGL_PLATFORM=surfaceless`. |
+| `nvcc` / PyTorch CUDA or GCC version mismatch during `bash setup.sh` | Ensure `cuda-nvcc=12.1.105` is installed in the `habitat` conda env, `g++-12` is installed via `apt-get`, and `CC`/`CXX`/`CUDAHOSTCXX` point to `gcc-12`/`g++-12` before running `bash setup.sh`. |
+| `AttributeError: module 'matplotlib' has no attribute '__version_info__'` | Conda's `habitat-sim=0.2.4` installs `matplotlib 3.3.2`, which breaks both Colab's `MPLBACKEND=matplotlib_inline` and `matplotlib.colormaps` in `planning/astar.py`. Run `pip install -q "numpy<2" "matplotlib>=3.8,<3.10" "scipy>=1.11,<1.14"` and `export MPLBACKEND=Agg`. |
+| `TypeError: Descriptors cannot be created directly` (`tensorboard` / `protobuf`) | `habitat-baselines` v0.2.4 pulls an old `tensorboard` whose `_pb2.py` files fail on modern `protobuf`. Run `pip install -q --upgrade "tensorboard>=2.15,<2.20" "protobuf>=3.20,<5"`. |
+| `unable to find CUDA device 0 among 1 EGL devices` (`WindowlessContext`) | Colab mounts `/usr/lib64-nvidia/libEGL_nvidia.so.0` without registering its GLVND ICD JSON. Create `/usr/share/glvnd/egl_vendor.d/10_nvidia.json` pointing to `libEGL_nvidia.so.0` (handled automatically in Step 5 / Cell 6). |
 | `Evaluate path actions: 0` on a new scene | Check the scene's floor/camera Y height (`agent_state.position[1]` and `sensor_states['rgb'].position[1]`) and adjust `policy.height_lower` / `policy.height_upper` in your YAML config (remember to delete the old run folder's cached `config.yaml` before re-running). |
 | Colab disconnects mid-run | Keep `experiments/` symlinked to Google Drive and set `checkpoint_interval: 200` in your YAML so runs auto-resume from the latest checkpoint. |
