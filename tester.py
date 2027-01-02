@@ -107,37 +107,51 @@ class NavTester(object):
         self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
         self.options = options
 
-        # Load config
-        self.slam_config = get_cfg_defaults()
-        self.slam_config.merge_from_file(options.slam_config)
+        self.scene_id = scene_id
 
-        os.makedirs(os.path.join(self.slam_config["workdir"], self.slam_config["run_name"]), exist_ok=True)
-        write_config_file = os.path.join(self.slam_config["workdir"], self.slam_config["run_name"], "config.yaml")
-        if os.path.exists(write_config_file):
-            # if file already exists, then reload.
-            logger.info(f"loading existing config at {write_config_file}")
-            self.slam_config.merge_from_file(write_config_file)
+        # Load config cleanly once (no duplicate unprefixed folder creation)
+        self.slam_config = get_cfg_defaults()
+        self.slam_config.merge_from_file(self.options.slam_config)
+
+        resume_dir = getattr(self.options, "resume_dir", "") or ""
+        if resume_dir:
+            resume_dir = os.path.normpath(resume_dir)
+            self.slam_config["workdir"] = os.path.dirname(resume_dir) or self.slam_config["workdir"]
+            self.slam_config["run_name"] = os.path.basename(resume_dir)
+            os.makedirs(resume_dir, exist_ok=True)
+            write_config_file = os.path.join(resume_dir, "config.yaml")
+            if os.path.exists(write_config_file):
+                logger.info(f"Resuming from existing config at {write_config_file}")
+                self.slam_config.merge_from_file(write_config_file)
+                self.slam_config["workdir"] = os.path.dirname(resume_dir) or self.slam_config["workdir"]
+                self.slam_config["run_name"] = os.path.basename(resume_dir)
+            else:
+                shutil.copy(self.options.slam_config, write_config_file)
         else:
-            # copy config file
-            shutil.copy(self.options.slam_config, write_config_file)
-        
+            timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            base_run_name = f"{self.scene_id}-{self.slam_config.run_name}-{timestamp}"
+            candidate_run_name = base_run_name
+            suffix = 1
+            while os.path.exists(os.path.join(self.slam_config["workdir"], candidate_run_name)):
+                candidate_run_name = f"{base_run_name}_{suffix}"
+                suffix += 1
+            self.slam_config["run_name"] = candidate_run_name
+            run_dir = os.path.join(self.slam_config["workdir"], self.slam_config["run_name"])
+            os.makedirs(run_dir, exist_ok=True)
+            shutil.copy(self.options.slam_config, os.path.join(run_dir, "config.yaml"))
+
         self.options.max_steps = self.slam_config["num_frames"]
         self.options.img_size = self.slam_config.img_height
         assert self.slam_config.img_height == self.slam_config.img_width, "Only square images are supported for now"
 
         # build summary dir
-        summary_dir = os.path.join(self.options.log_dir, scene_id)
-        summary_dir = os.path.join(summary_dir, 'tensorboard')
-        if not os.path.exists(summary_dir):
-            os.makedirs(summary_dir)
+        summary_dir = os.path.join(self.options.log_dir, self.slam_config["run_name"], 'tensorboard')
+        os.makedirs(summary_dir, exist_ok=True)
         # tensorboardX SummaryWriter for use in save_summaries
         self.summary_writer = SummaryWriter(summary_dir)
 
         # point to our generated test episodes
-        # self.options.episodes_root = "data/datasets/pointnav/mp3d/"+self.options.test_set+"/"
         self.options.episodes_root = "habitat-api/data/datasets/pointnav/mp3d/"+self.options.test_set+"/"
-
-        self.scene_id = scene_id
 
         if self.options.split=="val":
             if self.options.noisy_actions:
@@ -150,37 +164,10 @@ class NavTester(object):
             else:
                 config_file = self.options.config_test_file
 
-        # Load config
-        self.slam_config = get_cfg_defaults()
-        self.slam_config.merge_from_file(self.options.slam_config)
-        # If we wish to overwrite the run_name, we need to do it beforei createing the dir
-        # Don't use multi layer directoryu because wandb doesn't support it
-        self.slam_config["run_name"] = f"{self.scene_id}-{self.slam_config.run_name}"
-
-        os.makedirs(os.path.join(self.slam_config["workdir"], self.slam_config["run_name"]), exist_ok=True)
-        write_config_file = os.path.join(self.slam_config["workdir"], self.slam_config["run_name"], "config.yaml")
-        if os.path.exists(write_config_file):
-            # if file already exists, then reload.
-            logger.info(f"loading existing config at {write_config_file}")
-            self.slam_config.merge_from_file(write_config_file)
-            self.slam_config["run_name"] = f"{self.scene_id}-{self.slam_config.run_name}"
-        else:
-            # copy config file
-            shutil.copy(self.options.slam_config, write_config_file)
-
-        
-        if self.options.max_steps != self.slam_config["num_frames"]:
-            logger.warn(f"max_steps {self.options.max_steps} != self.slam_config['num_frames'] {self.slam_config['num_frames']}, override self.options")
-            self.options.max_steps = self.slam_config["num_frames"]
-
         self.slam_config["policy"]["workdir"] = self.slam_config["workdir"]
         self.slam_config["policy"]["run_name"] = self.slam_config["run_name"]
         self.slam_config.freeze()
 
-        # Get the current time
-        current_time = datetime.datetime.now()
-        # Format the time as month-day-hour-minute
-        formatted_time = current_time.strftime("%m-%d-%H-%M")
         wandb_id = self.slam_config["run_name"]
 
         wandb.init(project="active", id=wandb_id, config=self.slam_config, resume='allow', entity="grasp-3dv",

@@ -15,6 +15,12 @@ class TrainOptions:
         self.parser.add_argument("--scenes_list", nargs="+", default=["2azQ1b91cZZ"], help="List of scene IDs")
         self.parser.add_argument("--gpu_capacity", type=int, default=1)
         self.parser.add_argument("--debug", action="store_true", default=False)
+        self.parser.add_argument(
+            "--resume_dir",
+            type=str,
+            default="",
+            help="Optional existing run directory to resume from checkpoints instead of creating a new timestamped folder",
+        )
 
         # Dataset & Habitat config options
         self.parser.add_argument("--dataset_type", type=str, default="gibson", choices=["mp3d", "gibson", "replica", "hm3d"])
