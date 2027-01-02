@@ -92,7 +92,7 @@ pip install \
   "numpy<2" "scipy>=1.11,<1.14" opencv-python "matplotlib>=3.8,<3.10" imageio tqdm pyyaml pillow \
   yacs omegaconf einops munch easydict rich tensorboardX "tensorboard>=2.15,<2.20" "protobuf==3.20.1" "wandb==0.18.7" \
   torchmetrics scikit-learn open3d plyfile trimesh numba \
-  numpy-quaternion evo openai ipython
+  numpy-quaternion evo openai ipython rerun-sdk
 
 # Configure headless plotting for evo
 evo_config set plot_backend Agg
@@ -242,7 +242,8 @@ python -u main.py \
   --root_path . \
   --log_dir logs/ \
   --scenes_list apartment_0 \
-  --debug
+  --debug \
+  --record_replay
 '''
 pathlib.Path("/tmp/run_emags.sh").write_text(script)
 !bash /tmp/run_emags.sh
@@ -258,7 +259,9 @@ Once complete, outputs are written to `experiments/GaussianSLAM/apartment_0-smok
 
 - `results.txt` — `psnr`, `depth_mae`, `ssim`, `lpips`, `coverage(m^2)`, `coverage(%)`
 - `plot/stats_final.json` & `plot/evo_2dplot_final_*.png` — ATE RMSE & 2D trajectory plot
+- `metrics_summary.json` / `metrics_summary.csv` & `experiments/GaussianSLAM/benchmark_summary.csv` — unified reconstruction, ATE, GPU FIM eval count, and per-module `runtime_breakdown`
 - `point_cloud/final/point_cloud.ply` — final post-refinement 3DGS map (download and open in [SuperSplat](https://playcanvas.com/supersplat/editor) or Open3D)
+- `replay.rrd` *(when `--record_replay` is enabled)* — interactive 3D timeline recording of the growing 3DGS map, moving camera frustum, trajectories, occupancy grid, planned paths, and metrics (download from Drive and run `rerun replay.rrd` locally or drop into [app.rerun.io](https://app.rerun.io))
 - `occ_*.png`, `tracking/*.png`, `pathviz/gt_pos_path_*.png`, `top_down_eval_viz.png` — occupancy, rendering, and coverage visualizations
 
 Quick inline preview in a Colab cell:

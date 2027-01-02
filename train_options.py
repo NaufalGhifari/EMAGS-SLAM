@@ -21,6 +21,24 @@ class TrainOptions:
             default="",
             help="Optional existing run directory to resume from checkpoints instead of creating a new timestamped folder",
         )
+        self.parser.add_argument(
+            "--record_replay",
+            action="store_true",
+            default=False,
+            help="Record an interactive 3D Rerun replay (<run_dir>/replay.rrd) during exploration",
+        )
+        self.parser.add_argument(
+            "--replay_map_every",
+            type=int,
+            default=10,
+            help="Log 3DGS map point-cloud snapshot to replay.rrd every N steps (default: 10)",
+        )
+        self.parser.add_argument(
+            "--replay_max_points",
+            type=int,
+            default=150000,
+            help="Maximum 3DGS points per snapshot in replay.rrd (default: 150000)",
+        )
 
         # Dataset & Habitat config options
         self.parser.add_argument("--dataset_type", type=str, default="gibson", choices=["mp3d", "gibson", "replica", "hm3d"])

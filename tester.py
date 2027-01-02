@@ -19,6 +19,7 @@ from datasets.dataloader import HabitatDataScene
 from models.gaussian_slam import GaussianSLAM, PruneException
 from models.gaussian_slam.utils.eval_utils import eval_ate
 from metrics_logger import RunMetricsLogger
+from replay_recorder import RerunReplayRecorder
 from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
 import datasets.util.utils as utils
 import os
@@ -193,7 +194,7 @@ class NavTester(object):
             f"  Policy        : {self.slam_config.policy.name} | frontier={self.slam_config.explore.frontier_select_method} (use_frontier={self.slam_config.explore.use_frontier})",
             f"  EIG Weights   : path_pose={self.slam_config.path_pose_weight}, path_pt={self.slam_config.path_point_weight}, path_end={self.slam_config.path_end_weight}, H_reg={self.slam_config.H_reg_lambda}",
             f"  Height Bounds : [{self.slam_config.policy.height_lower}, {self.slam_config.policy.height_upper}] m | occ_cell={self.slam_config.explore.cell_size}m",
-            f"  SLAM / Save   : gt_pose={self.slam_config.SLAM.Training.use_gt_pose}, eval_every={self.slam_config.eval_every}, ckpt_every={self.slam_config.checkpoint_interval} | debug={self.options.debug}, wandb={self.slam_config.use_wandb}",
+            f"  SLAM / Save   : gt_pose={self.slam_config.SLAM.Training.use_gt_pose}, eval_every={self.slam_config.eval_every}, ckpt_every={self.slam_config.checkpoint_interval} | debug={self.options.debug}, wandb={self.slam_config.use_wandb}, replay_3d={getattr(self.options, 'record_replay', False)}",
             "=" * 68,
         ]
         print("\n".join(summary_lines), flush=True)
@@ -225,6 +226,13 @@ class NavTester(object):
         self.habvis = HabitatVisualizer(self.policy_eval_dir, scene_id) 
         self.cfg = self.slam_config # unified abberavation
         self.metrics = RunMetricsLogger(self.slam_config, self.options, self.scene_id, self.policy_eval_dir)
+        self.replay = RerunReplayRecorder(
+            enabled=getattr(self.options, "record_replay", False),
+            run_dir=self.policy_eval_dir,
+            run_name=self.slam_config["run_name"],
+            map_every=getattr(self.options, "replay_map_every", 10),
+            max_points=getattr(self.options, "replay_max_points", 150000),
+        )
 
     @torch.no_grad()
     def test_navigation(self):
@@ -286,6 +294,7 @@ class NavTester(object):
                 depth = observations['depth'].reshape(1, self.test_ds.img_size[0], self.test_ds.img_size[1])
 
                 c2w = utils.get_cam_transform(agent_state=self.test_ds.sim.sim.get_agent_state()) @ habitat_transform
+                gt_c2w = c2w.copy()
                 c2w_t = torch.from_numpy(c2w).float().cuda()
                 w2c_t = torch.linalg.inv(c2w_t)
                 with self.metrics.timer("tracking_s"):
@@ -328,6 +337,21 @@ class NavTester(object):
                     with self.metrics.timer("occ_map_update_s"):
                         self.policy.update_occ_map(depth, c2w, t, self.slam_config["downsample_pcd"])
                     logger.info(f"frame: {slam.cur_frame_idx} Mapping time: {time.time() - mapping_start:.5f}")
+                    if self.replay.enabled:
+                        self.replay.log_step(
+                            t,
+                            c2w_est=current_agent_pose,
+                            c2w_gt=gt_c2w,
+                            rgb=img,
+                            depth=depth,
+                            K=intrinsics,
+                            gaussians=slam.frontend.gaussians,
+                            occ_map=self.policy.occ_map,
+                            cam_pos_map=self.policy.cam_pos,
+                            pose_H=slam.get_poseH,
+                            ate_rmse=ate,
+                            path_length_m=agent_episode_distance,
+                        )
                     best_goal = None
                     best_map_path = None
                     best_path = None
@@ -383,6 +407,14 @@ class NavTester(object):
 
                         # visualize map
                         self.policy.visualize_map(c2w, best_goal, best_map_path, best_global_path)
+                        if self.replay.enabled:
+                            self.replay.log_plan(
+                                t,
+                                best_goal=best_goal,
+                                best_world_path=best_world_path,
+                                cam_height=self.policy.cam_height,
+                                global_points=global_points,
+                            )
 
                         goal_pose = best_goal
                     
@@ -601,6 +633,9 @@ class NavTester(object):
             final_ply_path = os.path.join(self.policy_eval_dir, "point_cloud", "final", "point_cloud.ply")
             slam.frontend.gaussians.save_ply(final_ply_path)
             logger.info(f"Saved final 3DGS map to {final_ply_path}")
+            if self.replay.enabled:
+                self.replay.log_final_map(t + 1, slam.frontend.gaussians)
+        self.replay.close()
 
         with self.metrics.timer("final_eval_s"):
             eval_metrics = self.eval_navigation(slam, t)
