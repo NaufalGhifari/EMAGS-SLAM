@@ -17,6 +17,8 @@ import habitat_sim
 from habitat.utils.visualizations import maps
 from datasets.dataloader import HabitatDataScene
 from models.gaussian_slam import GaussianSLAM, PruneException
+from models.gaussian_slam.utils.eval_utils import eval_ate
+from metrics_logger import RunMetricsLogger
 from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
 import datasets.util.utils as utils
 import os
@@ -235,6 +237,7 @@ class NavTester(object):
         self.policy_eval_dir = os.path.join(self.slam_config["workdir"], self.slam_config["run_name"])
         self.habvis = HabitatVisualizer(self.policy_eval_dir, scene_id) 
         self.cfg = self.slam_config # unified abberavation
+        self.metrics = RunMetricsLogger(self.slam_config, self.options, self.scene_id, self.policy_eval_dir)
 
     @torch.no_grad()
     def test_navigation(self):
@@ -289,6 +292,7 @@ class NavTester(object):
         action_id = -1
         expansion = 1
 
+        exploration_t0 = time.perf_counter()
         try: 
             while t < self.options.max_steps:
                 img = observations['rgb'][:, :, :3]
@@ -297,7 +301,8 @@ class NavTester(object):
                 c2w = utils.get_cam_transform(agent_state=self.test_ds.sim.sim.get_agent_state()) @ habitat_transform
                 c2w_t = torch.from_numpy(c2w).float().cuda()
                 w2c_t = torch.linalg.inv(c2w_t)
-                ate = slam.track_rgbd(img, depth, w2c_t, action_id)
+                with self.metrics.timer("tracking_s"):
+                    ate = slam.track_rgbd(img, depth, w2c_t, action_id)
 
                 if ate is not None:
                     self.log({"ate": ate}, t)
@@ -333,7 +338,8 @@ class NavTester(object):
                     
                     mapping_start = time.time()
                     # update occlusion map
-                    self.policy.update_occ_map(depth, c2w, t, self.slam_config["downsample_pcd"])
+                    with self.metrics.timer("occ_map_update_s"):
+                        self.policy.update_occ_map(depth, c2w, t, self.slam_config["downsample_pcd"])
                     logger.info(f"frame: {slam.cur_frame_idx} Mapping time: {time.time() - mapping_start:.5f}")
                     best_goal = None
                     best_map_path = None
@@ -420,7 +426,8 @@ class NavTester(object):
                     #     ckpt_output_dir = os.path.join(slam.config["workdir"], slam.config["run_name"])
 
                     action_id = action_queue.get()
-                    time.sleep(1.)
+                    with self.metrics.timer("sleep_idle_s"):
+                        time.sleep(1.)
 
                 elif self.policy_name == "UPEN":
                     action_id, finish = self.policy.predict_action(t, self.abs_poses, depth)    
@@ -517,7 +524,8 @@ class NavTester(object):
                         self.policy.visualize_map(c2w, goal_pose, map_path)
                         
                     action_id = action_queue.get()
-                    time.sleep(1.)
+                    with self.metrics.timer("sleep_idle_s"):
+                        time.sleep(1.)
 
                 # explicitly clear observation otherwise they will be kept in memory the whole time
                 observations = None
@@ -553,6 +561,7 @@ class NavTester(object):
                         self.policy.occ_map[1, start[0] - 3, start[1]] = 1000
 
                     logger.warn(" cannot move, clear action queue, replan! ")
+                    self.metrics.inc("stuck_events")
                     while not action_queue.empty():
                         action_id = action_queue.get()
                 
@@ -577,12 +586,54 @@ class NavTester(object):
             logger.error("Robot inside obstacle")
             pass
 
-        slam.color_refinement()
+        self.metrics.add_time("exploration_wall_s", time.perf_counter() - exploration_t0, calls=1)
+        self.metrics.set_counter(
+            "gpu_fim_evals_exploration_total",
+            getattr(slam.frontend, "hessian_eval_count", 0),
+        )
+
+        # Ensure final ATE stats cover the complete trajectory (not just the last mod-10 keyframe)
+        if len(slam.frontend.kf_indices) >= 2:
+            try:
+                eval_ate(
+                    slam.frontend.cameras,
+                    slam.frontend.kf_indices,
+                    slam.save_dir,
+                    0,
+                    final=True,
+                    monocular=slam.monocular,
+                )
+            except Exception as e:
+                logger.warning(f"Final eval_ate skipped: {e}")
+
+        with self.metrics.timer("color_refinement_s"):
+            slam.color_refinement()
+        num_gaussians_final = 0
         if slam.frontend.gaussians is not None and slam.frontend.gaussians.get_xyz.shape[0] > 0:
+            num_gaussians_final = int(slam.frontend.gaussians.get_xyz.shape[0])
             final_ply_path = os.path.join(self.policy_eval_dir, "point_cloud", "final", "point_cloud.ply")
             slam.frontend.gaussians.save_ply(final_ply_path)
             logger.info(f"Saved final 3DGS map to {final_ply_path}")
-        self.eval_navigation(slam, t)
+
+        with self.metrics.timer("final_eval_s"):
+            eval_metrics = self.eval_navigation(slam, t)
+
+        summary = self.metrics.finalize_and_save(
+            frames_executed=t,
+            path_length_m=float(agent_episode_distance),
+            eval_metrics=eval_metrics,
+            num_keyframes=len(slam.frontend.kf_indices),
+            num_gaussians_final=num_gaussians_final,
+            vlm_api_calls=getattr(self.policy, "vlm_api_calls", 0),
+            vlm_api_failures=getattr(self.policy, "vlm_api_failures", 0),
+            vlm_api_time_s=getattr(self.policy, "vlm_api_time_s", 0.0),
+        )
+        print(
+            RunMetricsLogger.format_console_summary(
+                summary, self.policy_eval_dir, self.slam_config["workdir"]
+            ),
+            flush=True,
+        )
 
         if self.slam_config.use_wandb:
             wandb.finish()
@@ -767,6 +818,9 @@ class NavTester(object):
 
         self.test_ds.sim.sim.agents[0].set_state(init_agent_state)
         # Close current scene
+        eval_summary = {k: float(np.array(v).mean()) for k, v in metrics.items()}
+        eval_summary["num_eval_views"] = len(metrics["psnr"])
+        return eval_summary
 
     @staticmethod
     def render_sim_at_pose(sim, c2w):
@@ -824,14 +878,16 @@ class NavTester(object):
             global_point:           (N, 4, 4) global points
             EIGs:                   (N, ) EIG for each goal point
         """
+        self.metrics.inc("planning_cycles")
         current_agent_pos = current_agent_pose[:3, 3]
         gaussian_points = slam.gaussian_points
         
         # global plan -- select global 
-        global_points, EIGs, random_gaussian_params = \
-            self.policy.global_planning(slam.pose_eval, gaussian_points, slam.pose_proposal, \
-                                        expansion=expansion, visualize=True, \
-                                        agent_pose=current_agent_pos, last_goal=last_goal, slam=slam)
+        with self.metrics.timer("global_planning_s"):
+            global_points, EIGs, random_gaussian_params = \
+                self.policy.global_planning(slam.pose_eval, gaussian_points, slam.pose_proposal, \
+                                            expansion=expansion, visualize=True, \
+                                            agent_pose=current_agent_pos, last_goal=last_goal, slam=slam)
 
         # sort global points by EIG 
         EIGs = EIGs.numpy()
@@ -840,21 +896,22 @@ class NavTester(object):
         global_points = global_points[sort_index]
         EIGs = EIGs[sort_index]
         
-        if self.cfg.num_uniform_H_train > 0:
-            uiform_positions, uiform_quants = self.uniform_rand_poses()
-            H_train = None
-            for cur_uni_pos, cur_uni_quat in tqdm(random.sample(list(zip(uiform_positions, uiform_quants)), \
-                                                                self.cfg.num_uniform_H_train), 
-                                                                desc="Computing uniformH_train"):
-                cur_uni_w2c = pos_quant2w2c(cur_uni_pos, cur_uni_quat, self.test_ds.sim.sim.get_agent_state())
+        with self.metrics.timer("h_train_s"):
+            if self.cfg.num_uniform_H_train > 0:
+                uiform_positions, uiform_quants = self.uniform_rand_poses()
+                H_train = None
+                for cur_uni_pos, cur_uni_quat in tqdm(random.sample(list(zip(uiform_positions, uiform_quants)), \
+                                                                    self.cfg.num_uniform_H_train), 
+                                                                    desc="Computing uniformH_train"):
+                    cur_uni_w2c = pos_quant2w2c(cur_uni_pos, cur_uni_quat, self.test_ds.sim.sim.get_agent_state())
 
-                cur_H = slam.compute_Hessian(cur_uni_w2c, random_gaussian_params=random_gaussian_params, return_points=True, return_pose=False)
-                H_train = H_train + cur_H if H_train is not None else cur_H.detach().clone()
-        else:
-            H_train = slam.compute_H_train(random_gaussian_params)
-            # H_train = rearrange(H_train, "np c -> (np c)")
-        
-        gs_pts_cnt = slam.gs_pts_cnt(random_gaussian_params)
+                    cur_H = slam.compute_Hessian(cur_uni_w2c, random_gaussian_params=random_gaussian_params, return_points=True, return_pose=False)
+                    H_train = H_train + cur_H if H_train is not None else cur_H.detach().clone()
+            else:
+                H_train = slam.compute_H_train(random_gaussian_params)
+                # H_train = rearrange(H_train, "np c -> (np c)")
+            
+            gs_pts_cnt = slam.gs_pts_cnt(random_gaussian_params)
 
         best_global_path = None
         best_path_EIG = -1.
@@ -865,10 +922,12 @@ class NavTester(object):
         valid_path = 0
 
         # plan actions for each global goal
-        valid_global_pose, path_actions, paths_arr = self.action_planning(global_points, current_agent_pose, slam.gaussian_points, t)
+        with self.metrics.timer("local_planning_s"):
+            valid_global_pose, path_actions, paths_arr = self.action_planning(global_points, current_agent_pose, slam.gaussian_points, t)
         logger.info(f"Evaluate path actions: {len(path_actions)}")
         total_path_EIGs = []
 
+        path_eval_t0 = time.perf_counter()
         for pose_np, path_action, paths, final_EIG in tqdm(zip(valid_global_pose, path_actions, paths_arr, EIGs), desc="Evaluate Paths"):
             # check cluster manager  
             if cm.should_exit():
@@ -878,6 +937,7 @@ class NavTester(object):
                 break
             
             valid_path += 1
+            self.metrics.inc("total_paths_evaluated")
            
             # set to cam height
             future_pose = current_agent_pose.copy()
@@ -895,6 +955,7 @@ class NavTester(object):
                 future_pose_w2c = np.linalg.inv(future_pose)
                 cur_H, pose_H = slam.compute_Hessian( future_pose_w2c, random_gaussian_params=random_gaussian_params, 
                                                         return_pose=True, return_points=True)
+                self.metrics.inc("gpu_fim_evals_path")
                 H_train_inv_path = torch.reciprocal(H_train_path + self.cfg.H_reg_lambda)
                 
                 if self.cfg.vol_weighted_H:
@@ -933,6 +994,8 @@ class NavTester(object):
                 best_global_path = paths
                 best_map_path = map_path
                 best_world_path = world_path
+
+        self.metrics.add_time("path_fim_eval_s", time.perf_counter() - path_eval_t0, calls=1)
 
         # dump paths_arr and total_path_EIGs using pickle
         # with open(os.path.join(self.policy.eval_dir, f"paths_arr_{t}.pkl"), "wb") as f:

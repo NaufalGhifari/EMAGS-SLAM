@@ -1,6 +1,7 @@
 import json
 import random
 import tempfile
+import time
 import numpy as np
 import torch
 import heapq
@@ -66,6 +67,9 @@ class AstarPlanner:
         self.last_frontier_pts2d = None
         self.bev_number_size = slam_config["bev_number_size"]
         self.bev_number_thickness = slam_config["bev_number_thickness"]
+        self.vlm_api_calls = 0
+        self.vlm_api_failures = 0
+        self.vlm_api_time_s = 0.0
 
     def init(self, pose, intrinsic, scene_bounds = None):
         """ 
@@ -1149,16 +1153,23 @@ class AstarPlanner:
         #     bev_render = bev_render[y:y+h, x:x+w]
         request_save_path = os.path.join(self.eval_dir, f"vlm-request-{self.frame_idx}.json")
 
+        vlm_t0 = time.perf_counter()
+        self.vlm_api_calls += 1
         try:
             selection_dict, response_content = self.vlm(cropped_img_path, len(unique_label), self.frame_idx, self.num_frames,
                 prev_frontier=self.last_frontier_pts2d is not None, 
                 request_save_path=request_save_path)
+            self.vlm_api_time_s += time.perf_counter() - vlm_t0
             with open(os.path.join(self.eval_dir, f"vlm-response-{self.frame_idx}.txt"), "w") as f:
                f.write(response_content) 
         except RepeatedQueryError as e:
+            self.vlm_api_time_s += time.perf_counter() - vlm_t0
+            self.vlm_api_failures += 1
             logging.error(f"Find repeat query, terminating the program:\n{e}")
             exit(-1)
         except Exception as e:
+            self.vlm_api_time_s += time.perf_counter() - vlm_t0
+            self.vlm_api_failures += 1
             logging.error(f"VLM selection failed:\n {e}")
 
             # label_idx = np.argsort(counts)[::-1]

@@ -84,6 +84,7 @@ class FrontEnd(mp.Process):
         self.cameras = dict()
         self.device = "cuda:0"
         self.pause = False
+        self.hessian_eval_count = 0
 
         if config["Training"]["init_from_dust3r"]:
             # Lazy load
@@ -768,6 +769,7 @@ class FrontEnd(mp.Process):
             
             !!! Alert: Always pause backend before calling this function.
         """
+        self.hessian_eval_count += 1
 
         if isinstance(rel_w2c, Camera):
             viewpoint = rel_w2c

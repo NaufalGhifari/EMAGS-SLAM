@@ -1,0 +1,60 @@
+# Vanilla Jiang et al. (2025) AG-SLAM Baseline (GPT-4o VLM Frontier Selection)
+# Identical hyperparameters to configs/vlm_fs1.yml, with Replica floor height bounds
+# and Colab-friendly checkpoint_interval (500).
+# Requires: export OPENAI_API_KEY="sk-..."
+
+workdir: experiments/GaussianSLAM
+run_name: baseline-vlm-gpt4o
+
+# Planning parameters
+policy:
+  name: astar_greedy
+  planning_queue_size: 30
+  # Replica apartment_0 spawn floor Y = -1.375, cam Y = -0.125
+  # (Adjust for scenes with different floor elevations; MP3D default is [0.1, 1.3])
+  height_lower: -1.20
+  height_upper: -0.05
+
+bev_number_size: 1.0
+bev_number_thickness: 2
+H_reg_lambda: 0.000001
+num_frames: 2000
+checkpoint_interval: 500
+forward_step_size: 0.05
+turn_angle: 5.
+path_end_weight: 60.
+opacity_pixel_weight: 0.0001
+
+report_global_progress_every: 10
+report_iter_progress: true
+
+save_checkpoints: true
+scene_radius_depth_ratio: 3
+use_wandb: false
+img_height: 800
+img_width: 800
+downsample_pcd: 4
+
+SLAM:
+  Dataset:
+    pcd_downsample: 64
+
+  Training:
+    kf_min_translation: 0.01
+    single_thread: False
+    window_size: 20
+    pose_window: 10
+
+# Exploration parameters (exact vlm_fs1.yml)
+explore:
+  use_frontier: true
+  height_range: 0.6
+  prune_invisible: false
+  sample_view_num: 256
+  sample_range: 1.
+  min_range: 0.5
+  cell_size: 0.05
+  centering: True
+  shortcut_path: True
+  add_random_gaussians: True
+  frontier_select_method: "vlm"
